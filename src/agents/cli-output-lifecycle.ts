@@ -38,7 +38,7 @@ export function parseCliBackendLifecycleLine(params: {
 }
 
 export function projectCliBackendLifecycleEvent(
-  event: CliBackendParsedJsonlLifecycleEvent,
+  event: Extract<CliBackendParsedJsonlLifecycleEvent, { kind: "compaction" }>,
 ): CliCompactionDelta {
   if (event.phase === "start") {
     return { phase: "start" };

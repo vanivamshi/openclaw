@@ -65,6 +65,27 @@ it("ends a native compaction at its boundary with the reported sizes", () => {
   }
 });
 
+const apiRetry = {
+  type: "system",
+  subtype: "api_retry",
+  attempt: 3,
+  max_retries: 10,
+  retry_delay_ms: 2_326,
+  error_status: 500,
+  error: "server_error",
+};
+const retry = { kind: "retry", attempt: 3, maxAttempts: 10, delayMs: 2_326 };
+it.each([
+  [apiRetry, { ...retry, httpStatus: 500 }],
+  [{ ...apiRetry, error_status: null }, retry],
+  [{ ...apiRetry, attempt: 0 }, null],
+  [{ ...apiRetry, max_retries: "10" }, null],
+  [{ ...apiRetry, retry_delay_ms: -1 }, null],
+  [{ ...apiRetry, retry_delay_ms: undefined }, null],
+])("reads native API retries and ignores malformed ones: %j", (event, expected) => {
+  expect(backend.parseJsonlLifecycleEvent?.(JSON.stringify(event), context)).toEqual(expected);
+});
+
 it("rejects the escaped JSON form reported by upstream Claude Code", () => {
   const line = JSON.stringify({ type: "result", result: MOCK_RAW_TOOL_OUTPUT }).replaceAll(
     "<",

@@ -314,7 +314,14 @@ export type CliCompactionMeasurement = {
 
 export type CliBackendParsedJsonlLifecycleEvent =
   | { kind: "compaction"; phase: "start" }
-  | ({ kind: "compaction"; phase: "end"; completed: boolean } & CliCompactionMeasurement);
+  | ({ kind: "compaction"; phase: "end"; completed: boolean } & CliCompactionMeasurement)
+  | {
+      kind: "retry";
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
+      httpStatus?: number;
+    };
 
 export type CliBackendParseJsonlLifecycleEvent = (
   line: string,

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { onAgentEvent } from "../infra/agent-events.js";
+import { projectChatStatusEvent } from "../gateway/server-chat-live-text.js";
+import { onAgentEvent, type AgentEventPayload } from "../infra/agent-events.js";
 import type { CliBackendPlugin } from "../plugins/cli-backend.types.js";
 import { loadBundledPluginFacade } from "../test-utils/bundled-plugin-public-surface.js";
 import { createCliJsonlStreamingParser } from "./cli-output-stream.js";
@@ -152,4 +153,69 @@ it("ends each Claude compaction at its boundary and counts it with the reported 
     text: "continued after compaction",
     sessionId: "session",
   });
+});
+
+it.each([
+  { error_status: 500, reason: "server_error" },
+  { error_status: 401, reason: "server_error" },
+  { error_status: 429, reason: "rate_limit" },
+  { error_status: 529, reason: "overloaded" },
+  { error_status: 408, reason: "timeout" },
+  { error_status: null, reason: "timeout" },
+  { error_status: 500, reason: "server_error", attempt: 12, max_retries: 15, shown: 10 },
+])("shows a Claude API retry in chat: %j", async (retryCase) => {
+  const { reason, shown = 3, ...fields } = retryCase;
+  const backend = await loadClaudeBackend();
+  const runId = "claude-api-retry";
+  const handlers = createCliEventHandlers({
+    context: buildContext(runId),
+    toolTracking: buildToolTracking(),
+    getRunState: () => ({ failed: false, error: undefined }),
+  });
+  const parser = createCliJsonlStreamingParser({
+    backend: backend.config,
+    providerId: backend.id,
+    parseJsonlLifecycleEvent: backend.parseJsonlLifecycleEvent,
+    onAssistantDelta: () => {},
+    onCompaction: handlers.emitCliCompaction,
+    onRetry: handlers.emitCliRetry,
+  });
+  const events: AgentEventPayload[] = [];
+  const dispose = onAgentEvent((event) => {
+    if (event.runId === runId) {
+      events.push(event);
+    }
+  });
+  const before = Date.now();
+  try {
+    parser.push(
+      `${JSON.stringify({
+        type: "system",
+        subtype: "api_retry",
+        attempt: 3,
+        max_retries: 10,
+        retry_delay_ms: 2_326,
+        session_id: "session",
+        ...fields,
+      })}\n`,
+    );
+  } finally {
+    dispose();
+  }
+
+  expect(events).toHaveLength(1);
+  const [event] = events;
+  expect(event).toMatchObject({
+    stream: "run_status",
+    data: { phase: "retrying", message: expect.stringContaining("3s") },
+  });
+  const status = projectChatStatusEvent(event!, { runId, sessionKey: "agent:main:main" });
+  expect(status?.retry).toEqual({
+    attempt: shown,
+    maxAttempts: 10,
+    reason,
+    retryAt: expect.any(Number),
+  });
+  expect(status?.retry?.retryAt).toBeGreaterThanOrEqual(before + 2_326);
+  expect(handlers.hasObservedCliActivity()).toBe(false);
 });

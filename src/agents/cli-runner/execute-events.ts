@@ -24,6 +24,7 @@ import { peekAdjustedParamsForToolCall } from "../agent-tools.before-tool-call.j
 import type {
   CliCompactionDelta,
   CliOutput,
+  CliRetryDelta,
   CliStreamingDelta,
   CliThinkingDelta,
   CliThinkingProgress,
@@ -58,6 +59,22 @@ function withPresentationDetails(result: unknown, presentation: Record<string, u
     return { content: [{ type: "text", text: String(result) }], details: presentation };
   }
   return result;
+}
+
+const MAX_REPORTED_RETRY_ATTEMPTS = 10;
+
+function resolveCliRetryReason(httpStatus: number | undefined) {
+  switch (httpStatus) {
+    case 429:
+      return "rate_limit";
+    case 529:
+      return "overloaded";
+    case 408:
+    case undefined:
+      return "timeout";
+    default:
+      return "server_error";
+  }
 }
 
 export function createCliEventHandlers(params: {
@@ -515,6 +532,24 @@ export function createCliEventHandlers(params: {
     }
     emitLiveEvent("compaction", () => ({ ...event, backend: context.backendResolved.id }));
   };
+  const emitCliRetry = (event: CliRetryDelta) => {
+    const attempt = Math.min(event.attempt, MAX_REPORTED_RETRY_ATTEMPTS);
+    const maxAttempts = Math.min(event.maxAttempts, MAX_REPORTED_RETRY_ATTEMPTS);
+    const reason = resolveCliRetryReason(event.httpStatus);
+    const delaySeconds = Math.ceil(event.delayMs / 1_000);
+    emitLiveEvent("run_status", () => ({
+      phase: "retrying",
+      message:
+        reason === "rate_limit"
+          ? `Waiting for rate limit… ${delaySeconds}s (attempt ${attempt}/${maxAttempts}).`
+          : `Provider temporarily unavailable. Retrying in ${delaySeconds}s (${attempt}/${maxAttempts}).`,
+      delayMs: event.delayMs,
+      retryAt: Date.now() + event.delayMs,
+      attempt,
+      maxAttempts,
+      reason,
+    }));
+  };
   const finalizeParsedTools = () => {
     for (const [toolCallId, activeTool] of Array.from(activeParsedTools)) {
       emitParsedToolTerminal({
@@ -668,6 +703,7 @@ export function createCliEventHandlers(params: {
     emitParsedToolUseStart,
     emitParsedToolResult,
     emitCliCompaction,
+    emitCliRetry,
     finalizeParsedTools,
     emitCliCommentaryText,
     emitCliAssistantDelta,

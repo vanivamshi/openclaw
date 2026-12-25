@@ -227,7 +227,7 @@ function readClaudeTokenCount(value: unknown): number | undefined {
 }
 
 export const parseClaudeCliJsonlLifecycleEvent: CliBackendParseJsonlLifecycleEvent = (line) => {
-  if (!/compacting|compact_result|compact_boundary/u.test(line)) {
+  if (!/compacting|compact_result|compact_boundary|api_retry/u.test(line)) {
     return null;
   }
   const parsed = parseClaudeJsonlRecord(line);
@@ -247,6 +247,27 @@ export const parseClaudeCliJsonlLifecycleEvent: CliBackendParseJsonlLifecycleEve
         : {}),
       ...(tokensBefore !== undefined ? { tokensBefore } : {}),
       ...(tokensAfter !== undefined ? { tokensAfter } : {}),
+    };
+  }
+  if (parsed?.type === "system" && parsed.subtype === "api_retry") {
+    const attempt = readClaudeTokenCount(parsed.attempt);
+    const maxAttempts = readClaudeTokenCount(parsed.max_retries);
+    const delayMs = parsed.retry_delay_ms;
+    if (
+      !attempt ||
+      !maxAttempts ||
+      typeof delayMs !== "number" ||
+      !Number.isFinite(delayMs) ||
+      delayMs < 0
+    ) {
+      return null;
+    }
+    return {
+      kind: "retry",
+      attempt,
+      maxAttempts,
+      delayMs,
+      ...(typeof parsed.error_status === "number" ? { httpStatus: parsed.error_status } : {}),
     };
   }
   return parsed?.type === "system" && parsed.subtype === "status" && parsed.status === "compacting"
